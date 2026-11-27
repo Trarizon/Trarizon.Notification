@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Trarizon.Notification/Trarizon.Notification.csproj" />
+  <Project Path="tests/Trarizon.Notification.Run/Trarizon.Notification.Run.csproj" />
+</Solution>
