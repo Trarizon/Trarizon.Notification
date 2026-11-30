@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 
 namespace Trarizon.Notification.Collections;
 
@@ -62,7 +63,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
 
             var oldItem = _array[index];
             _array[index] = value;
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Replace(index, oldItem, value));
+            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Replace(index, ref oldItem, ref _array[index]));
         }
     }
 
@@ -72,7 +73,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
 
         var index = _count;
         AddNonNotify(item);
-        CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, item));
+        CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, ref _array[index]));
     }
 
     private void AddNonNotify(T item)
@@ -141,7 +142,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
 
         AssertSequential();
         InsertNonNotify(index, item);
-        CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, item));
+        CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, ref _array[index]));
     }
 
     private void InsertNonNotify(int index, T item)
@@ -269,7 +270,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
         _skipLength = 1;
         try
         {
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Remove(index, _array[index]));
+            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Remove(index, ref _array[index]));
         }
         finally
         {
@@ -470,7 +471,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
 
         try
         {
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Replace(index, _array.AsSpan(index, items.Length), _array.AsSpan(requiredCount - length, length)));
+            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Replace(index, _array.AsSpan(requiredCount - length, length), _array.AsSpan(index, items.Length)));
         }
         finally
         {

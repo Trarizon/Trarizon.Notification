@@ -12,7 +12,7 @@ public interface INotifyCollectionChanged<T>
     event CollectionChangedEventHandler<INotifyCollectionChanged<T>, T>? CollectionChanged;
 }
 
-public interface INotifyCollectionChanged<TCollection, T> : INotifyCollectionChanged<T>
+public interface INotifyCollectionChanged<out TCollection, T> : INotifyCollectionChanged<T>
     where TCollection : class, INotifyCollectionChanged<TCollection, T>
 {
     new event CollectionChangedEventHandler<TCollection, T>? CollectionChanged;
@@ -24,6 +24,6 @@ public interface INotifyCollectionChanged<TCollection, T> : INotifyCollectionCha
     }
 }
 
-public interface INotifyCollectionChangedResettable<TCollection, T> : INotifyCollectionChanged<TCollection, T>, INotifyCollectionChangedResettable<T>
+public interface INotifyCollectionChangedResettable<out TCollection, T> : INotifyCollectionChanged<TCollection, T>, INotifyCollectionChangedResettable<T>
     where TCollection : class, INotifyCollectionChanged<TCollection, T>
 { }

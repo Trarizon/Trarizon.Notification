@@ -38,19 +38,19 @@ public readonly ref struct CollectionChangedEventArgs<T>
     public static CollectionChangedEventArgs<T> Replace(int index, ReadOnlySpan<T> oldItems, ReadOnlySpan<T> newItems)
         => new(CollectionChangedAction.Replace, index, index, oldItems, newItems);
 
-    public static CollectionChangedEventArgs<T> Replace(int index, T oldItem, T newItem)
+    public static CollectionChangedEventArgs<T> Replace(int index, ref T oldItem, ref T newItem)
         => Replace(index, MemoryMarshal.CreateReadOnlySpan(ref oldItem, 1), MemoryMarshal.CreateReadOnlySpan(ref newItem, 1));
 
     public static CollectionChangedEventArgs<T> Add(int index, ReadOnlySpan<T> items)
         => new(CollectionChangedAction.Replace, index, index, ReadOnlySpan<T>.Empty, items);
 
-    public static CollectionChangedEventArgs<T> Add(int index, T item)
+    public static CollectionChangedEventArgs<T> Add(int index, ref T item)
         => Add(index, MemoryMarshal.CreateReadOnlySpan(ref item!, 1));
 
     public static CollectionChangedEventArgs<T> Remove(int index, ReadOnlySpan<T> items)
         => new(CollectionChangedAction.Replace, index, index, items, ReadOnlySpan<T>.Empty);
 
-    public static CollectionChangedEventArgs<T> Remove(int index, T item)
+    public static CollectionChangedEventArgs<T> Remove(int index, ref T item)
         => Remove(index, MemoryMarshal.CreateReadOnlySpan(ref item!, 1));
 
     public static CollectionChangedEventArgs<T> Move(int oldIndex, int newIndex, ReadOnlySpan<T> items)
