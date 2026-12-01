@@ -6,7 +6,7 @@ internal sealed class CollectionChangedRecorder<T>
 {
     public List<CollectionChangeRecord<T>> Records { get; } = [];
 
-    public void OnCollectionChanged(ObservableList<T> sender, CollectionChangedEventArgs<T> e)
+    public void OnCollectionChanged(ObservableList<T> sender, ObservableListChangedEventArgs<T> e)
     {
         Records.Add(new CollectionChangeRecord<T>(
             e.Action,

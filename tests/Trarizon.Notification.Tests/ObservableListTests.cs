@@ -513,6 +513,151 @@ public class ObservableListTests
         list.Should().Equal(1, 2, 3);
     }
 
+    [Fact]
+    public void Replace_Tail_SameLength_ReplacesTail()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3 });
+
+        list.Replace(1, 2, new[] { 9, 8 }.AsSpan());
+
+        list.Should().Equal(1, 9, 8);
+    }
+
+    [Fact]
+    public void Replace_Tail_Longer_AppendsItems()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3 });
+
+        list.Replace(2, 1, new[] { 9, 8, 7 }.AsSpan());
+
+        list.Should().Equal(1, 2, 9, 8, 7);
+    }
+
+    [Fact]
+    public void Replace_Tail_Shorter_RemovesTail()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3, 4 });
+
+        list.Replace(1, 3, new[] { 9 }.AsSpan());
+
+        list.Should().Equal(1, 9);
+    }
+
+    [Fact]
+    public void Replace_WithOverlappingSourceSpan_ReplacesItems()
+    {
+        var list = new ObservableList<int>(16);
+        list.AddRange(Yield(1, 2, 3, 4));
+
+        list.Replace(2, 1, list.AsSpan());
+
+        list.Should().Equal(1, 2, 1, 2, 3, 4, 4);
+
+        static IEnumerable<int> Yield(params int[] values)
+        {
+            foreach (var value in values)
+                yield return value;
+        }
+    }
+
+    [Fact]
+    public void Replace_ReferenceType_Middle_ReplacesItems()
+    {
+        var list = new ObservableList<string>(new[] { "a", "b", "c", "d" });
+
+        list.Replace(1, 2, new[] { "x", "y", "z" }.AsSpan());
+
+        list.Should().Equal("a", "x", "y", "z", "d");
+    }
+
+    // ---------------- Replace whole list ----------------
+
+    [Fact]
+    public void ReplaceWholeList_WithCollection_ReplacesAllItems()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3 });
+
+        list.Replace(new[] { 9, 8 });
+
+        list.Should().Equal(9, 8);
+    }
+
+    [Fact]
+    public void ReplaceWholeList_WithLazyEnumerable_ReplacesAllItems()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3 });
+
+        list.Replace(Yield(9, 8));
+
+        list.Should().Equal(9, 8);
+
+        static IEnumerable<int> Yield(params int[] values)
+        {
+            foreach (var value in values)
+                yield return value;
+        }
+    }
+
+    [Fact]
+    public void ReplaceWholeList_WithSpan_ReplacesAllItems()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3 });
+
+        list.Replace(new[] { 9, 8 }.AsSpan());
+
+        list.Should().Equal(9, 8);
+    }
+
+    [Fact]
+    public void ReplaceWholeList_WithMoreItems_GrowsStorage()
+    {
+        var list = new ObservableList<int>(new[] { 1 });
+
+        list.Replace(Enumerable.Range(0, 100));
+
+        list.Should().Equal(Enumerable.Range(0, 100));
+    }
+
+    [Fact]
+    public void ReplaceWholeList_WithEmptyCollection_ClearsList()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3 });
+
+        list.Replace(Array.Empty<int>());
+
+        list.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ReplaceWholeList_WithEmptySpan_ClearsList()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3 });
+
+        list.Replace(ReadOnlySpan<int>.Empty);
+
+        list.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ReplaceWholeList_EmptyList_AddsItems()
+    {
+        var list = new ObservableList<int>();
+
+        list.Replace(new[] { 1, 2, 3 });
+
+        list.Should().Equal(1, 2, 3);
+    }
+
+    [Fact]
+    public void ReplaceWholeList_ReferenceType_ReplacesAllItems()
+    {
+        var list = new ObservableList<string>(new[] { "a", "b", "c", "d" });
+
+        list.Replace(new[] { "x" });
+
+        list.Should().Equal("x");
+    }
+
     [Theory]
     [InlineData(-1, 0)]
     [InlineData(0, -1)]

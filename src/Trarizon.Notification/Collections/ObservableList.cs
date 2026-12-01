@@ -8,9 +8,9 @@ using System.Runtime.InteropServices;
 
 namespace Trarizon.Notification.Collections;
 
-public sealed class ObservableList<T> : INotifyCollectionChangedResettable<ObservableList<T>, T>, IList<T>, IReadOnlyList<T>
+public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
 {
-    public event CollectionChangedEventHandler<ObservableList<T>, T>? CollectionChanged;
+    public event ObservableListChangedEventHandler<T>? CollectionChanged;
 
     // |---------------|
     // the items are:
@@ -20,6 +20,8 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
     private int _count;
     private int _skip;
     private int _skipLength;
+
+    private uint _version;
 
     public ObservableList()
     {
@@ -63,8 +65,16 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
 
             var oldItem = _array[index];
             _array[index] = value;
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Replace(index, ref oldItem, ref _array[index]));
+
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Replace(index, ref oldItem, ref _array[index]));
         }
+    }
+
+    public ReadOnlySpan<T> AsSpan()
+    {
+        if (_skipLength != 0)
+            ThrowNonSequentialStatus();
+        return _array.AsSpan(_skip, _count - _skip);
     }
 
     public void Add(T item)
@@ -73,7 +83,8 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
 
         var index = _count;
         AddNonNotify(item);
-        CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, ref _array[index]));
+
+        RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Add(index, ref _array[index]));
     }
 
     private void AddNonNotify(T item)
@@ -107,7 +118,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
                 foreach (var item in items)
                     _array[_count++] = item;
             }
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, _array.AsSpan(index, count)));
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Add(index, _array.AsSpan(index, count)));
             return;
         }
 
@@ -116,7 +127,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
 
         if (_count > index)
         {
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, _array.AsSpan(index, _count - index)));
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Add(index, _array.AsSpan(index, _count - index)));
         }
     }
 
@@ -132,7 +143,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
         items.CopyTo(_array.AsSpan(_count, items.Length));
         _count += items.Length;
 
-        CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, items));
+        RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Add(index, items));
     }
 
     public void Insert(int index, T item)
@@ -142,7 +153,8 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
 
         AssertSequential();
         InsertNonNotify(index, item);
-        CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, ref _array[index]));
+
+        RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Add(index, ref _array[index]));
     }
 
     private void InsertNonNotify(int index, T item)
@@ -160,9 +172,6 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
 
     public void InsertRange(int index, IEnumerable<T> items)
     {
-        if ((uint)index > (uint)Count)
-            ThrowArgumentOutOfRangeException(nameof(index));
-
         AssertSequential();
 
         if (ReferenceEquals(items, this))
@@ -171,10 +180,27 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
             return;
         }
 
+        if ((uint)index > (uint)Count)
+            ThrowArgumentOutOfRangeException(nameof(index));
+
+        var inserted = InsertRangeNonNotify(index, items);
+
+        if (inserted > 0)
+        {
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Add(index, _array.AsSpan(index, inserted)));
+        }
+    }
+
+    /// <returns>The number of items inserted.</returns>
+    private int InsertRangeNonNotify(int index, IEnumerable<T> items)
+    {
+        Debug.Assert((uint)index <= (uint)Count);
+        Debug.Assert(!ReferenceEquals(items, this));
+
         if (items.TryGetNonEnumeratedCount(out var count))
         {
             if (count == 0)
-                return;
+                return 0;
 
             if (_count + count > _array.Length)
                 ArrayHelpers.GrowForInsertion(ref _array, index, count, _count);
@@ -193,8 +219,8 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
                     _array[idx++] = item;
                 _count += count;
             }
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, _array.AsSpan(index, count)));
-            return;
+
+            return count;
         }
         else
         {
@@ -202,10 +228,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
             foreach (var item in items)
                 InsertNonNotify(idx++, item);
 
-            if (idx > index)
-            {
-                CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, _array.AsSpan(index, idx - index)));
-            }
+            return idx - index;
         }
     }
 
@@ -219,32 +242,39 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
         if (items.IsEmpty)
             return;
 
+        InsertRangeNonNotify(index, items);
+
+        RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Add(index, items));
+    }
+
+    private void InsertRangeNonNotify(int index, ReadOnlySpan<T> items)
+    {
+        Debug.Assert((uint)index <= (uint)Count);
+        Debug.Assert(items.Length > 0);
+
         T[]? rented = null;
-        if (_count + items.Length > _array.Length)
-        {
-            ArrayHelpers.GrowForInsertion(ref _array, index, items.Length, _count);
-        }
-        else
-        {
-            // if 'items' is part of current _array, moving items in array later may change the content of 'items', so we need to cache it
-            // if grow triggered, items' won't be part of the new _array, so we needn't do this check
-            if (_array.Overlaps(items))
-            {
-                rented = ArrayPool<T>.Shared.Rent(items.Length);
-                items.CopyTo(rented);
-                items = rented.AsSpan(0, items.Length);
-            }
-
-            Array.Copy(_array, index, _array, index + items.Length, _count - index);
-        }
-
-
-        items.CopyTo(_array.AsSpan(index, items.Length));
-        _count += items.Length;
-
         try
         {
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Add(index, items));
+            if (_count + items.Length > _array.Length)
+            {
+                ArrayHelpers.GrowForInsertion(ref _array, index, items.Length, _count);
+            }
+            else
+            {
+                // if 'items' is part of current _array, moving items in array later may change the content of 'items', so we need to cache it
+                // if grow triggered, items' won't be part of the new _array, so we needn't do this check
+                if (_array.Overlaps(items))
+                {
+                    rented = ArrayPool<T>.Shared.Rent(items.Length);
+                    items.CopyTo(rented);
+                    items = rented.AsSpan(0, items.Length);
+                }
+
+                Array.Copy(_array, index, _array, index + items.Length, _count - index);
+            }
+
+            items.CopyTo(_array.AsSpan(index, items.Length));
+            _count += items.Length;
         }
         finally
         {
@@ -270,7 +300,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
         _skipLength = 1;
         try
         {
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Remove(index, ref _array[index]));
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Remove(index, ref _array[index]));
         }
         finally
         {
@@ -313,7 +343,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
         _skipLength = length;
         try
         {
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Remove(start, _array.AsSpan(start, length)));
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Remove(start, _array.AsSpan(start, length)));
         }
         finally
         {
@@ -366,7 +396,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
             {
                 try
                 {
-                    CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Remove(count, _array.AsSpan(ptr - notify, notify)));
+                    RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Remove(count, _array.AsSpan(ptr - notify, notify)));
                 }
                 catch (Exception e)
                 {
@@ -387,7 +417,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
             ex?.Throw();
 
             if (notify > 0)
-                CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Remove(count, _array.AsSpan(ptr - notify, notify)));
+                RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Remove(count, _array.AsSpan(ptr - notify, notify)));
         }
         finally
         {
@@ -414,7 +444,7 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
 
         try
         {
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Remove(0, _array.AsSpan(0, count)));
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Remove(0, _array.AsSpan(0, count)));
         }
         finally
         {
@@ -435,50 +465,66 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
         if (length == 0 && items.IsEmpty)
             return;
 
-        // | before | replaced | after | cache
-        // | index  | length,items | . | length
-
-        T[]? rented = null;
-
-        var requiredCount = _count + Math.Max(length, items.Length);
-        if (requiredCount > _array.Length)
-        {
-            ArrayHelpers.Grow(ref _array, _count, requiredCount);
-        }
+        int extendedLength;
+        if (index + length == _count)
+            extendedLength = ReplaceTailNonNotify(index, length, items);
         else
-        {
-            // if 'items' is part of current _array, moving items in array later may change the content of 'items', so we need to cache it
-            // if grow triggered, items' won't be part of the new _array, so we needn't do this check
-            if (_array.Overlaps(items))
-            {
-                rented = ArrayPool<T>.Shared.Rent(items.Length);
-                items.CopyTo(rented);
-                items = rented.AsSpan(0, items.Length);
-            }
-        }
-
-        // | before | old | after | ...
-        Array.Copy(_array, index, _array, requiredCount - length, length);
-        // | before | old | after | old
-        if (length != items.Length)
-        {
-            var afterLength = _count - index - length;
-            Array.Copy(_array, index + length, _array, index + items.Length, afterLength);
-        }
-        // | before | old | after | old
-        items.CopyTo(_array.AsSpan(index, items.Length));
-        _count = _count + items.Length - length;
+            extendedLength = ReplaceMiddleNonNotify(index, length, items);
 
         try
         {
-            CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Replace(index, _array.AsSpan(requiredCount - length, length), _array.AsSpan(index, items.Length)));
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Replace(index, _array.AsSpan(extendedLength - length, length), _array.AsSpan(index, items.Length)));
         }
         finally
         {
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             {
-                Array.Clear(_array, _count, requiredCount - _count);
+                Array.Clear(_array, _count, extendedLength - _count);
             }
+        }
+    }
+
+    private int ReplaceMiddleNonNotify(int index, int length, ReadOnlySpan<T> items)
+    {
+        Debug.Assert(index + length < _count);
+
+        var requiredCount = _count + Math.Max(length, items.Length);
+
+        T[]? rented = null;
+
+        try
+        {
+            // | before | old | after |  expand  |    | before |   old   | after | expand  |
+            // | before |          | after | old |    | before |       | after |x|   old   |
+            // | before |  items   | after | old |    | before | items | after |x|   old   |
+            T[] original;
+            if (requiredCount > _array.Length)
+            {
+                original = ArrayHelpers.GrowArray(ref _array, requiredCount);
+                Array.Copy(original, 0, _array, 0, index); // before
+            }
+            else
+            {
+                // if 'items' is part of current _array, moving items in array later may change the content of 'items', so we need to cache it
+                // if grow triggered, items' won't be part of the new _array, so we needn't do this check
+                if (_array.AsSpan(index, _count - index).Overlaps(items))
+                {
+                    rented = ArrayPool<T>.Shared.Rent(items.Length);
+                    items.CopyTo(rented);
+                    items = rented.AsSpan(0, items.Length);
+                }
+                original = _array;
+            }
+            Array.Copy(original, index, _array, requiredCount - length, length); // old
+            // if array is not grown, 'after' items are already in place when length == items.Length
+            if (original != _array || length != items.Length)
+                Array.Copy(original, index + length, _array, index + items.Length, _count - index - length); // after
+            items.CopyTo(_array.AsSpan(index, items.Length)); // items
+            _count = _count + items.Length - length;
+            return requiredCount;
+        }
+        finally
+        {
             if (rented != null)
             {
                 if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
@@ -486,6 +532,103 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
                     Array.Clear(rented, 0, items.Length);
                 }
                 ArrayPool<T>.Shared.Return(rented);
+            }
+        }
+    }
+
+    private int ReplaceTailNonNotify(int index, int length, ReadOnlySpan<T> items)
+    {
+        Debug.Assert(index + length == _count);
+
+        var requiredCount = _count + items.Length;
+
+        // | before | old | expand |
+        // | before |        | old |
+        // | before |  items | old |
+        T[]? rented = null;
+        try
+        {
+            T[] original;
+            if (requiredCount > _array.Length)
+            {
+                original = ArrayHelpers.GrowArray(ref _array, requiredCount);
+                Array.Copy(original, 0, _array, 0, index); // before
+            }
+            else
+            {
+                // if 'items' is part of current _array, moving items in array later may change the content of 'items', so we need to cache it
+                // if grow triggered, items' won't be part of the new _array, so we needn't do this check
+                if (_array.AsSpan(index, _count - index).Overlaps(items))
+                {
+                    rented = ArrayPool<T>.Shared.Rent(items.Length);
+                    items.CopyTo(rented);
+                    items = rented.AsSpan(0, items.Length);
+                }
+                original = _array;
+            }
+            Array.Copy(original, index, _array, requiredCount - length, length); // old
+            items.CopyTo(_array.AsSpan(index, items.Length)); // items
+            _count = index + items.Length;
+            return requiredCount;
+        }
+        finally
+        {
+            if (rented != null)
+            {
+                if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+                {
+                    Array.Clear(rented, 0, items.Length);
+                }
+                ArrayPool<T>.Shared.Return(rented);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Replace all items in the list with items
+    /// </summary>
+    public void Replace(IEnumerable<T> items)
+    {
+        var count = InsertRangeNonNotify(0, items);
+
+        _skip = count;
+        _skipLength = _count - count;
+        try
+        {
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Replace(0, _array.AsSpan(_skip, _skipLength), _array.AsSpan(0, count)));
+        }
+        finally
+        {
+            _count = count;
+            _skip = 0;
+            _skipLength = 0;
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            {
+                Array.Clear(_array, count, _skipLength);
+            }
+        }
+    }
+
+    /// <inheritdoc cref="Replace(IEnumerable{T})""/>
+    public void Replace(ReadOnlySpan<T> items)
+    {
+        if (!items.IsEmpty)
+            InsertRangeNonNotify(0, items);
+
+        _skip = items.Length;
+        _skipLength = _count - items.Length;
+        try
+        {
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Replace(0, _array.AsSpan(_skip, _skipLength), _array.AsSpan(0, _skip)));
+        }
+        finally
+        {
+            _count = items.Length;
+            _skip = 0;
+            _skipLength = 0;
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            {
+                Array.Clear(_array, items.Length, _skipLength);
             }
         }
     }
@@ -501,7 +644,8 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
             return;
 
         MoveTo(_array.AsSpan(0, _count), from, to, length);
-        CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Move(from, to, _array.AsSpan(to, length)));
+
+        RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Move(from, to, _array.AsSpan(to, length)));
     }
 
     private static void MoveTo(Span<T> span, int fromIndex, int toIndex, int length)
@@ -576,7 +720,21 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
             return;
 
         Array.Sort(_array, start, count, comparer);
-        CollectionChanged?.Invoke(this, CollectionChangedEventArgs<T>.Sort(start, _array.AsSpan(start, count)));
+
+        RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Sort(start, _array.AsSpan(start, count)));
+    }
+
+    private void RaiseCollectionChanged(ObservableListChangedEventArgs<T> e)
+    {
+        _version++;
+        try
+        {
+            CollectionChanged?.Invoke(this, e);
+        }
+        finally
+        {
+            _version++;
+        }
     }
 
     [Conditional("DEBUG")]
@@ -658,8 +816,6 @@ public sealed class ObservableList<T> : INotifyCollectionChangedResettable<Obser
         return GetEnumerator();
     }
 
-    CollectionChangedEventArgs<T> INotifyCollectionChangedResettable<T>.GetResetEventArgs()
-    {
-        return CollectionChangedEventArgs<T>.Reset(_array.AsSpan(0, _count));
-    }
+    private static void ThrowNonSequentialStatus()
+        => throw new InvalidOperationException($"The operation can only be performed after CollectionChanged Invoked");
 }
