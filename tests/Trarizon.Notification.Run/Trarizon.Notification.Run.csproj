@@ -10,4 +10,8 @@
     <LangVersion>preview</LangVersion>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Trarizon.Notification\Trarizon.Notification.csproj" />
+  </ItemGroup>
+
 </Project>

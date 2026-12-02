@@ -4,10 +4,10 @@ using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
-using System.Runtime.InteropServices;
 
 namespace Trarizon.Notification.Collections;
 
+[CollectionBuilder(typeof(CollectionBuilders), nameof(CollectionBuilders.CreateObservableList))]
 public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
 {
     public event ObservableListChangedEventHandler<T>? CollectionChanged;
@@ -21,7 +21,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     private int _skip;
     private int _skipLength;
 
-    private uint _version;
+    private int _blockReentry;
 
     public ObservableList()
     {
@@ -38,6 +38,11 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     public ObservableList(IEnumerable<T> items) : this()
     {
         AddRange(items);
+    }
+
+    public ObservableList(ReadOnlySpan<T> values) : this()
+    {
+        AddRange(values);
     }
 
     public int Count => _count - _skipLength;
@@ -59,6 +64,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
         set
         {
             AssertSequential();
+            ValidateReentry();
 
             if ((uint)index >= (uint)Count)
                 ThrowArgumentOutOfRangeException(nameof(index));
@@ -80,6 +86,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     public void Add(T item)
     {
         AssertSequential();
+        ValidateReentry();
 
         var index = _count;
         AddNonNotify(item);
@@ -100,6 +107,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     public void AddRange(IEnumerable<T> items)
     {
         AssertSequential();
+        ValidateReentry();
 
         var index = _count;
         if (items.TryGetNonEnumeratedCount(out var count))
@@ -134,6 +142,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     public void AddRange(ReadOnlySpan<T> items)
     {
         AssertSequential();
+        ValidateReentry();
 
         if (items.IsEmpty)
             return;
@@ -152,6 +161,8 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
             ThrowArgumentOutOfRangeException(nameof(index));
 
         AssertSequential();
+        ValidateReentry();
+
         InsertNonNotify(index, item);
 
         RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Add(index, ref _array[index]));
@@ -173,6 +184,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     public void InsertRange(int index, IEnumerable<T> items)
     {
         AssertSequential();
+        ValidateReentry();
 
         if (ReferenceEquals(items, this))
         {
@@ -238,6 +250,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
             ThrowArgumentOutOfRangeException(nameof(index));
 
         AssertSequential();
+        ValidateReentry();
 
         if (items.IsEmpty)
             return;
@@ -295,6 +308,15 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
             ThrowArgumentOutOfRangeException(nameof(index));
 
         AssertSequential();
+        ValidateReentry();
+
+        RemoveAtInternal(index);
+    }
+
+    private void RemoveAtInternal(int index)
+    {
+        Debug.Assert((uint)index < (uint)Count);
+
 
         _skip = index;
         _skipLength = 1;
@@ -319,11 +341,12 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     public bool Remove(T item)
     {
         AssertSequential();
+        ValidateReentry();
 
         var index = IndexOf(item);
         if (index >= 0)
         {
-            RemoveAt(index);
+            RemoveAtInternal(index);
             return true;
         }
         return false;
@@ -335,6 +358,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
             ThrowArgumentOutOfRangeException(nameof(start));
 
         AssertSequential();
+        ValidateReentry();
 
         if (length == 0)
             return;
@@ -367,6 +391,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     public void RemoveAll<TState>(TState state, Func<TState, T, bool> predicate)
     {
         AssertSequential();
+        ValidateReentry();
 
         var count = 0;
 
@@ -435,6 +460,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     public void Clear()
     {
         AssertSequential();
+        ValidateReentry();
 
         if (_count == 0)
             return;
@@ -455,21 +481,160 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
         }
     }
 
+    public void Replace(int index, int length, IEnumerable<T> items)
+    {
+        AssertSequential();
+        ValidateReentry();
+
+        if (ReferenceEquals(items, this))
+        {
+            Replace(index, length, AsSpan());
+            return;
+        }
+
+        if (index < 0 || length < 0 || (uint)index + (uint)length > (uint)Count)
+            ThrowArgumentOutOfRangeException(nameof(index));
+
+        if (length == 0)
+        {
+            InsertRange(index, items);
+            return;
+        }
+
+        int extendedLength;
+        int itemsCount;
+        if (index + length == _count)
+        {
+            itemsCount = InsertRangeNonNotify(index, items);
+            extendedLength = _count;
+            _count -= length;
+        }
+        else
+        {
+            (extendedLength, itemsCount) = ReplaceMiddleNonNotify(index, length, items);
+        }
+
+        try
+        {
+            RaiseCollectionChanged(ObservableListChangedEventArgs<T>.Replace(index, _array.AsSpan(extendedLength - length, length), _array.AsSpan(index, itemsCount)));
+        }
+        finally
+        {
+            if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
+            {
+                Array.Clear(_array, _count, extendedLength - _count);
+            }
+        }
+    }
+
+    private (int ExtendedLength, int ItemsCount) ReplaceMiddleNonNotify(int index, int length, IEnumerable<T> items)
+    {
+        Debug.Assert(index + length < _count);
+        Debug.Assert(!ReferenceEquals(items, this));
+
+        if (items.TryGetNonEnumeratedCount(out var count))
+        {
+            var requiredCount = _count + Math.Max(length, count);
+
+            // | before | old | after |  expand  |    | before |   old   | after | expand  |
+            // | before |          | after | old |    | before |       | after |x|   old   |
+            // | before |  items   | after | old |    | before | items | after |x|   old   |
+            T[] original;
+            if (requiredCount > _array.Length)
+            {
+                original = ArrayHelpers.GrowArray(ref _array, requiredCount);
+                Array.Copy(original, 0, _array, 0, index); // before
+            }
+            else
+            {
+                original = _array;
+            }
+            Array.Copy(original, index, _array, requiredCount - length, length); // old
+            if (original != _array || length != count)
+                Array.Copy(original, index + length, _array, index + count, _count - index - length); // after
+
+            if (items is ICollection<T> gc)
+            {
+                gc.CopyTo(_array, index);
+            }
+            else
+            {
+                var idx = index;
+                foreach (var item in items)
+                    _array[idx++] = item;
+            }
+            _count = _count + count - length;
+            return (requiredCount, count);
+        }
+        else
+        {
+            // move 'old' to end, then fill items in original 'old' position
+            // then insert before 'after' or move 'after' forward
+
+            var requiredCount = _count + length;
+            T[] original;
+            if (requiredCount > _array.Length)
+            {
+                original = ArrayHelpers.GrowArray(ref _array, requiredCount);
+                Array.Copy(original, 0, _array, 0, index); // before
+            }
+            else
+            {
+                original = _array;
+            }
+            Array.Copy(original, index, _array, requiredCount - length, length); // old
+            // | before | empty | after | old |
+
+            using var enumerator = items.GetEnumerator();
+            var afterLength = _count - index - length;
+            for (var i = 0; i < length; i++)
+            {
+                if (enumerator.MoveNext())
+                    _array[index + i] = enumerator.Current;
+                else
+                {
+                    Array.Copy(original, index + length, _array, index + i, afterLength); // after
+                    _count = _count + i - length;
+                    return (requiredCount, i);
+                }
+            }
+
+            _count = requiredCount; // set _count so that InsertNonNotify wont overwrite old items at the end
+            var idx = index + length;
+            while (enumerator.MoveNext())
+            {
+                InsertNonNotify(idx, enumerator.Current);
+                idx++;
+            }
+            Array.Copy(original, index + length, _array, idx, afterLength); // after
+            _count = idx + afterLength;
+            return (_count + length, idx - index);
+        }
+    }
+
     public void Replace(int index, int length, ReadOnlySpan<T> items)
     {
         if (index < 0 || length < 0 || (uint)index + (uint)length > (uint)Count)
             ThrowArgumentOutOfRangeException(nameof(index));
 
         AssertSequential();
+        ValidateReentry();
 
         if (length == 0 && items.IsEmpty)
             return;
 
         int extendedLength;
         if (index + length == _count)
-            extendedLength = ReplaceTailNonNotify(index, length, items);
+        {
+            if (items.Length > 0)
+                InsertRangeNonNotify(index, items);
+            extendedLength = _count;
+            _count -= length;
+        }
         else
+        {
             extendedLength = ReplaceMiddleNonNotify(index, length, items);
+        }
 
         try
         {
@@ -536,59 +701,14 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
         }
     }
 
-    private int ReplaceTailNonNotify(int index, int length, ReadOnlySpan<T> items)
-    {
-        Debug.Assert(index + length == _count);
-
-        var requiredCount = _count + items.Length;
-
-        // | before | old | expand |
-        // | before |        | old |
-        // | before |  items | old |
-        T[]? rented = null;
-        try
-        {
-            T[] original;
-            if (requiredCount > _array.Length)
-            {
-                original = ArrayHelpers.GrowArray(ref _array, requiredCount);
-                Array.Copy(original, 0, _array, 0, index); // before
-            }
-            else
-            {
-                // if 'items' is part of current _array, moving items in array later may change the content of 'items', so we need to cache it
-                // if grow triggered, items' won't be part of the new _array, so we needn't do this check
-                if (_array.AsSpan(index, _count - index).Overlaps(items))
-                {
-                    rented = ArrayPool<T>.Shared.Rent(items.Length);
-                    items.CopyTo(rented);
-                    items = rented.AsSpan(0, items.Length);
-                }
-                original = _array;
-            }
-            Array.Copy(original, index, _array, requiredCount - length, length); // old
-            items.CopyTo(_array.AsSpan(index, items.Length)); // items
-            _count = index + items.Length;
-            return requiredCount;
-        }
-        finally
-        {
-            if (rented != null)
-            {
-                if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
-                {
-                    Array.Clear(rented, 0, items.Length);
-                }
-                ArrayPool<T>.Shared.Return(rented);
-            }
-        }
-    }
-
     /// <summary>
     /// Replace all items in the list with items
     /// </summary>
     public void Replace(IEnumerable<T> items)
     {
+        AssertSequential();
+        ValidateReentry();
+
         var count = InsertRangeNonNotify(0, items);
 
         _skip = count;
@@ -599,19 +719,22 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
         }
         finally
         {
-            _count = count;
-            _skip = 0;
-            _skipLength = 0;
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             {
                 Array.Clear(_array, count, _skipLength);
             }
+            _count = count;
+            _skip = 0;
+            _skipLength = 0;
         }
     }
 
     /// <inheritdoc cref="Replace(IEnumerable{T})""/>
     public void Replace(ReadOnlySpan<T> items)
     {
+        AssertSequential();
+        ValidateReentry();
+
         if (!items.IsEmpty)
             InsertRangeNonNotify(0, items);
 
@@ -623,13 +746,13 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
         }
         finally
         {
-            _count = items.Length;
-            _skip = 0;
-            _skipLength = 0;
             if (RuntimeHelpers.IsReferenceOrContainsReferences<T>())
             {
                 Array.Clear(_array, items.Length, _skipLength);
             }
+            _count = items.Length;
+            _skip = 0;
+            _skipLength = 0;
         }
     }
 
@@ -639,6 +762,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
             ThrowArgumentOutOfRangeException(nameof(from));
 
         AssertSequential();
+        ValidateReentry();
 
         if (length == 0 || from == to)
             return;
@@ -712,6 +836,7 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     public void Sort(int start, int count, IComparer<T>? comparer = null)
     {
         AssertSequential();
+        ValidateReentry();
 
         if (start < 0 || count < 0 || (uint)start + (uint)count > (uint)Count)
             ThrowArgumentOutOfRangeException(nameof(start));
@@ -726,14 +851,17 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
 
     private void RaiseCollectionChanged(ObservableListChangedEventArgs<T> e)
     {
-        _version++;
+        if (CollectionChanged is null)
+            return;
+
+        _blockReentry++;
         try
         {
-            CollectionChanged?.Invoke(this, e);
+            CollectionChanged.Invoke(this, e);
         }
         finally
         {
-            _version++;
+            _blockReentry--;
         }
     }
 
@@ -741,6 +869,12 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
     private void AssertSequential()
     {
         Debug.Assert(_skipLength == 0);
+    }
+
+    private void ValidateReentry()
+    {
+        if (_blockReentry > 0)
+            throw new InvalidOperationException("Reentry is not allowed while collection is being modified.");
     }
 
     [DoesNotReturn, MethodImpl(MethodImplOptions.NoInlining)]
@@ -765,23 +899,26 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
         return -1;
     }
 
-    public bool Contains(T item)
+    public int IndexOf<TItem>(TItem item) where TItem : IEquatable<T>
     {
-        if (_skipLength == 0)
-            return Array.IndexOf(_array, item, 0, _count) >= 0;
-
         for (int i = 0; i < _skip; i++)
         {
-            if (EqualityComparer<T>.Default.Equals(_array[i], item))
-                return true;
+            if (item.Equals(_array[i]))
+                return i;
         }
         for (int i = _skip + _skipLength; i < _count; i++)
         {
-            if (EqualityComparer<T>.Default.Equals(_array[i], item))
-                return true;
+            if (item.Equals(_array[i]))
+                return i - _skipLength;
         }
-        return false;
+        return -1;
     }
+
+    public bool Contains(T item)
+        => IndexOf(item) >= 0;
+
+    public bool Contains<TItem>(TItem item) where TItem : IEquatable<T>
+        => IndexOf(item) >= 0;
 
     public void CopyTo(T[] array, int arrayIndex)
     {
@@ -797,25 +934,51 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
         }
     }
 
-    public IEnumerator<T> GetEnumerator()
-    {
-        for (int i = 0; i < _skip; i++)
-        {
-            yield return _array[i];
-        }
-        for (int i = _skip + _skipLength; i < _count; i++)
-        {
-            yield return _array[i];
-        }
-    }
+    public Enumerator GetEnumerator() => new(this);
 
     bool ICollection<T>.IsReadOnly => false;
 
-    IEnumerator IEnumerable.GetEnumerator()
-    {
-        return GetEnumerator();
-    }
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => GetEnumerator();
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
     private static void ThrowNonSequentialStatus()
         => throw new InvalidOperationException($"The operation can only be performed after CollectionChanged Invoked");
+
+    public struct Enumerator : IEnumerator<T>
+    {
+        private readonly ObservableList<T> _list;
+        private int _index;
+        private T? _current;
+
+        internal Enumerator(ObservableList<T> list)
+        {
+            _list = list;
+            _index = 0;
+        }
+
+        public readonly T Current => _current!;
+
+        readonly object? IEnumerator.Current => _current;
+
+        public bool MoveNext()
+        {
+            // _skip may be 0, so the skipped range has to be resolved before reading
+            var index = _index;
+            if (index == _list._skip)
+                index = _list._skip + _list._skipLength;
+
+            if (index < _list._count)
+            {
+                _current = _list._array[index];
+                _index = index + 1;
+                return true;
+            }
+
+            _current = default;
+            return false;
+        }
+
+        void IEnumerator.Reset() { _index = 0; }
+        readonly void IDisposable.Dispose() { }
+    }
 }

@@ -408,6 +408,157 @@ public class ObservableListCollectionChangedTests
         itemsDuringEvent.Should().Equal(9, 8);
     }
 
+    // ---------------- Replace range with IEnumerable ----------------
+
+    [Fact]
+    public void ReplaceEnumerable_RaisesReplaceNotification()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3, 4 });
+        var recorder = Attach(list);
+
+        list.Replace(1, 2, new[] { 9, 8, 7 });
+
+        recorder.Records.Should().HaveCount(1);
+        var record = recorder.Records[0];
+        record.Action.Should().Be(CollectionChangedAction.Replace);
+        record.OldIndex.Should().Be(1);
+        record.NewIndex.Should().Be(1);
+        record.OldItems.Should().Equal(2, 3);
+        record.NewItems.Should().Equal(9, 8, 7);
+        record.RemovedItems.Should().Equal(2, 3);
+        record.AddedItems.Should().Equal(9, 8, 7);
+    }
+
+    [Fact]
+    public void ReplaceEnumerable_LazyLonger_RaisesSingleReplaceNotification()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3, 4 });
+        var recorder = Attach(list);
+
+        list.Replace(1, 2, Yield(9, 8, 7, 6));
+
+        recorder.Records.Should().HaveCount(1);
+        var record = recorder.Records[0];
+        record.Action.Should().Be(CollectionChangedAction.Replace);
+        record.OldIndex.Should().Be(1);
+        record.NewIndex.Should().Be(1);
+        record.OldItems.Should().Equal(2, 3);
+        record.NewItems.Should().Equal(9, 8, 7, 6);
+        record.RemovedItems.Should().Equal(2, 3);
+        record.AddedItems.Should().Equal(9, 8, 7, 6);
+    }
+
+    [Fact]
+    public void ReplaceEnumerable_LazyShorter_RaisesSingleReplaceNotification()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3, 4, 5 });
+        var recorder = Attach(list);
+
+        list.Replace(1, 3, Yield(9));
+
+        recorder.Records.Should().HaveCount(1);
+        var record = recorder.Records[0];
+        record.Action.Should().Be(CollectionChangedAction.Replace);
+        record.OldIndex.Should().Be(1);
+        record.NewIndex.Should().Be(1);
+        record.OldItems.Should().Equal(2, 3, 4);
+        record.NewItems.Should().Equal(9);
+    }
+
+    [Fact]
+    public void ReplaceEnumerable_Tail_RaisesReplaceNotification()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3 });
+        var recorder = Attach(list);
+
+        list.Replace(1, 2, new[] { 9, 8 });
+
+        recorder.Records.Should().HaveCount(1);
+        var record = recorder.Records[0];
+        record.Action.Should().Be(CollectionChangedAction.Replace);
+        record.OldIndex.Should().Be(1);
+        record.NewIndex.Should().Be(1);
+        record.OldItems.Should().Equal(2, 3);
+        record.NewItems.Should().Equal(9, 8);
+    }
+
+    [Fact]
+    public void ReplaceEnumerable_ZeroLength_RaisesAddNotification()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2 });
+        var recorder = Attach(list);
+
+        list.Replace(1, 0, new[] { 9, 8 });
+
+        recorder.Records.Should().HaveCount(1);
+        var record = recorder.Records[0];
+        record.Action.Should().Be(CollectionChangedAction.Replace);
+        record.OldIndex.Should().Be(1);
+        record.NewIndex.Should().Be(1);
+        record.OldItems.Should().BeEmpty();
+        record.NewItems.Should().Equal(9, 8);
+        record.RemovedItems.Should().BeEmpty();
+        record.AddedItems.Should().Equal(9, 8);
+    }
+
+    [Fact]
+    public void ReplaceEnumerable_EmptyItems_RaisesRemoveNotification()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3 });
+        var recorder = Attach(list);
+
+        list.Replace(1, 2, Array.Empty<int>());
+
+        recorder.Records.Should().HaveCount(1);
+        var record = recorder.Records[0];
+        record.Action.Should().Be(CollectionChangedAction.Replace);
+        record.OldItems.Should().Equal(2, 3);
+        record.NewItems.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ReplaceEnumerable_NotificationSeesUpdatedList()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3, 4 });
+        var countDuringEvent = -1;
+        var itemsDuringEvent = Array.Empty<int>();
+
+        list.CollectionChanged += (sender, _) =>
+        {
+            countDuringEvent = sender.Count;
+            itemsDuringEvent = sender.ToArray();
+        };
+
+        list.Replace(1, 2, Yield(9, 8, 7));
+
+        countDuringEvent.Should().Be(5);
+        itemsDuringEvent.Should().Equal(1, 9, 8, 7, 4);
+    }
+
+    [Fact]
+    public void ReplaceEnumerable_LazyShorter_NotificationSeesUpdatedList()
+    {
+        var list = new ObservableList<int>(new[] { 1, 2, 3, 4, 5 });
+        var countDuringEvent = -1;
+        var itemsDuringEvent = Array.Empty<int>();
+
+        list.CollectionChanged += (sender, _) =>
+        {
+            countDuringEvent = sender.Count;
+            itemsDuringEvent = sender.ToArray();
+        };
+
+        list.Replace(1, 3, Yield(9));
+
+        countDuringEvent.Should().Be(3);
+        itemsDuringEvent.Should().Equal(1, 9, 5);
+    }
+
+    private static IEnumerable<T> Yield<T>(params T[] items)
+    {
+        foreach (var item in items)
+            yield return item;
+    }
     [Fact]
     public void Move_RaisesMoveNotification()
     {

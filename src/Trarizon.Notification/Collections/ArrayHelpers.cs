@@ -41,28 +41,4 @@ internal static class ArrayHelpers
         if (result < expectedCapacity) result = expectedCapacity;
         return result;
     }
-
-    internal static PooledArray<T> RentAsSpan<T>(this ArrayPool<T> pool, int length, out Span<T> span)
-    {
-        var array = pool.Rent(length);
-        span = array.AsSpan(0, length);
-        return new PooledArray<T>(pool, array);
-    }
-
-    internal struct PooledArray<T> : IDisposable
-    {
-        public readonly ArrayPool<T> _pool;
-        public readonly T[] _array;
-
-        public PooledArray(ArrayPool<T> pool, T[] array)
-        {
-            _pool = pool;
-            _array = array;
-        }
-
-        public void Dispose()
-        {
-            _pool.Return(_array);
-        }
-    }
 }
