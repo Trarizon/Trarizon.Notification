@@ -4,7 +4,7 @@ namespace Trarizon.Notification.Collections;
 
 public delegate void ObservableListChangedEventHandler<T>(ObservableList<T> sender, ObservableListChangedEventArgs<T> e);
 
-public readonly ref struct ObservableListChangedEventArgs<T> 
+public readonly ref struct ObservableListChangedEventArgs<T>
 {
     public readonly CollectionChangedAction Action { get; }
     public readonly ReadOnlySpan<T> OldItems { get; }
@@ -24,6 +24,22 @@ public readonly ref struct ObservableListChangedEventArgs<T>
         NewIndex = newIndex;
         OldItems = oldItems;
         NewItems = newItems;
+    }
+
+    public bool IsChangedAtIndex(int index)
+    {
+        if (Action is CollectionChangedAction.Reset)
+            return true;
+            
+        if (Action.IsReorder())
+        {
+            var (min, max) = OldIndex <= NewIndex ? (OldIndex, NewIndex) : (NewIndex, OldIndex);
+            return min <= index && index < max + NewItems.Length;
+        }
+        else
+        {
+            return index >= NewIndex;
+        }
     }
 
     public static ObservableListChangedEventArgs<T> Replace(int index, ReadOnlySpan<T> oldItems, ReadOnlySpan<T> newItems)

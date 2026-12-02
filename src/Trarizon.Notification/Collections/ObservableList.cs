@@ -8,7 +8,8 @@ using System.Runtime.ExceptionServices;
 namespace Trarizon.Notification.Collections;
 
 [CollectionBuilder(typeof(CollectionBuilders), nameof(CollectionBuilders.CreateObservableList))]
-public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
+public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>,
+    INotifyCollectionChanged<ObservableListChangedEventHandler<T>>
 {
     public event ObservableListChangedEventHandler<T>? CollectionChanged;
 
@@ -943,6 +944,12 @@ public sealed class ObservableList<T> : IList<T>, IReadOnlyList<T>
 
     private static void ThrowNonSequentialStatus()
         => throw new InvalidOperationException($"The operation can only be performed after CollectionChanged Invoked");
+
+    void INotifyCollectionChanged<ObservableListChangedEventHandler<T>>.AddCollectionChangedEventHandler(ObservableListChangedEventHandler<T> handler)
+        => CollectionChanged += handler;
+
+    void INotifyCollectionChanged<ObservableListChangedEventHandler<T>>.RemoveCollectionChangedEventHandler(ObservableListChangedEventHandler<T> handler)
+        => CollectionChanged -= handler;
 
     public struct Enumerator : IEnumerator<T>
     {
